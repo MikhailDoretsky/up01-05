@@ -1,0 +1,12 @@
+Все фото и документы расположены по пути docs. Натуральная нумерация: part_1 означает первую пару, part_2 — вторую и т. д.
+
+Файл программы находится по пути src\main\java.
+
+Запуск
+Перейдите в командной строке к папке, куда распаковали архив, и выполните последовательно команды:
+
+mvn compile
+java -cp target\classes CenterText
+mvn compile — должен быть установлен Apache Maven (Download Apache Maven: https://maven.apache.org/download.cgi)
+
+java -cp target\classes CenterText — должен быть установлен JDK 20+ (Download JDK: https://www.oracle.com/java/technologies/downloads/)
