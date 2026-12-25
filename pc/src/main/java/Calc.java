@@ -19,7 +19,6 @@ public class Calc
     static boolean ValueRezka = false;
     static int result = 0;
 
-    // ── прочитать поля ──
     public static void readFields(String marka, int tons, String rezka)
     {
         if ("C245".equals(marka)) ValueMaterInt = CostsC245;
@@ -30,7 +29,6 @@ public class Calc
         ValueRezka = "да".equalsIgnoreCase(rezka.trim());
     }
 
-    // ── ввод годен? ──
     public static boolean inputAccepted(String rezka)
     {
         if (valueTons <= 0) return false;
@@ -38,18 +36,15 @@ public class Calc
         return "нет".equalsIgnoreCase(r) || "да".equalsIgnoreCase(r);
     }
 
-    // ── расчёт ──
     public static void lineTotal() { result = ValueMaterInt * valueTons; }
     public static boolean needCut() { return ValueRezka; }
     public static void addCut() { result += CostsRezka; }
 
-    // ── фраза результата ──
     public static String showResult()
     {
         return "Заказ в производство: " + result;
     }
 
-    // ── строка истории ──
     public static String buildHistoryLine(String employee, String marka, String tons, String rezka)
     {
         String time = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss"));
@@ -65,7 +60,6 @@ public class Calc
         }
     }
 
-    // ── запись в историю ──
     public static void addHistory(String line)
     {
         try {
@@ -77,7 +71,6 @@ public class Calc
         }
     }
 
-    // ── журнал: [INFO] ──
     public static void writeJournalInfo(String employee, String marka, String tons, String rezka)
     {
         String time = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss"));
@@ -92,7 +85,6 @@ public class Calc
         }
     }
 
-    // ── журнал: [ERROR] ──
     public static void writeJournalError(String employee, String marka, String tons, String rezka)
     {
         String time = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss"));
@@ -106,7 +98,6 @@ public class Calc
         }
     }
 
-    // ── журнал: [INFO] очистка ──
     public static void writeJournalClear(String employee)
     {
         String time = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss"));
@@ -120,7 +111,6 @@ public class Calc
         }
     }
 
-    // ── дозапись в журнал ──
     private static void writeJournal(String line)
     {
         try {

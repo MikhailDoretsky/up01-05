@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Завод металлоконструкций «Пролёт» — телефон</title>
+<style>
+    * { box-sizing: border-box; }
+    body { font-family: 'Segoe UI', Arial, sans-serif; background: #f0f2f5; margin: 0; padding: 12px; color: #222; }
+    h1 { font-size: 18px; margin: 0 0 12px 0; color: #1a3a5c; }
+    .panel { background: #fff; border-radius: 8px; padding: 14px; margin-bottom: 12px; box-shadow: 0 2px 6px rgba(0,0,0,0.08); }
+    .row { display: flex; flex-direction: column; gap: 10px; }
+    label { font-size: 13px; color: #555; margin-bottom: 2px; display: block; }
+    input, select { width: 100%; padding: 10px; border: 1px solid #ccd0d5; border-radius: 4px; font-size: 15px; background: #fff; }
+    input:focus, select:focus { outline: none; border-color: #3a76b5; }
+    .buttons { margin-top: 12px; display: flex; gap: 8px; flex-wrap: wrap; }
+    button { padding: 12px 16px; border: none; border-radius: 4px; font-size: 15px; cursor: pointer; font-weight: 500; flex: 1 1 auto; }
+    .btn-calc { background: #3a76b5; color: #fff; }
+    .btn-calc:hover { background: #2c5f96; }
+    .btn-clear { background: #e0e3e8; color: #333; }
+    .btn-clear:hover { background: #cdd1d8; }
+    .result { margin-top: 12px; font-weight: 600; color: #1a5c1a; min-height: 22px; }
+    .error { margin-top: 12px; font-weight: 600; color: #b02a2a; min-height: 22px; }
+    h2 { font-size: 16px; color: #1a3a5c; margin: 0 0 8px 0; }
+    .list { background: #f8f9fb; border: 1px solid #e0e3e8; border-radius: 4px; padding: 8px; font-family: Consolas, monospace; font-size: 12px; min-height: 50px; max-height: 180px; overflow-y: auto; word-break: break-word; }
+    .list div { padding: 2px 0; border-bottom: 1px solid #eef0f3; }
+    .list div:last-child { border-bottom: none; }
+    .empty { color: #888; font-style: italic; }
+    .version { font-size: 12px; color: #888; text-align: center; margin-top: 8px; }
+</style>
+</head>
+<body>
+<h1>Завод металлоконструкций «Пролёт»</h1>
+
+<div class="panel">
+    <div class="row">
+        <div>
+            <label>Сотрудник</label>
+            <input type="text" id="employee" placeholder="Имя">
+        </div>
+        <div>
+            <label>Марка стали</label>
+            <select id="marka">
+                <option value="C245">C245</option>
+                <option value="C345">C345</option>
+                <option value="Нержавеющая">Нержавеющая</option>
+            </select>
+        </div>
+        <div>
+            <label>Количество тонн</label>
+            <select id="tons">
+                <option value="0">0</option><option value="1">1</option><option value="2">2</option>
+                <option value="3">3</option><option value="4">4</option><option value="5">5</option>
+                <option value="10">10</option><option value="20">20</option>
+                <option value="50">50</option><option value="100">100</option>
+            </select>
+        </div>
+        <div>
+            <label>Нужна ли резка (да / нет)</label>
+            <input type="text" id="rezka" placeholder="да или нет">
+        </div>
+    </div>
+    <div class="buttons">
+        <button class="btn-calc" onclick="calculate()">Рассчитать</button>
+        <button class="btn-clear" onclick="clearHistory()">Очистить</button>
+    </div>
+    <div id="result" class="result"></div>
+    <div id="error" class="error"></div>
+</div>
+
+<div class="panel">
+    <h2>История запросов</h2>
+    <div id="history" class="list"></div>
+</div>
+
+<div class="panel">
+    <h2>Журнал</h2>
+    <div id="journal" class="list"></div>
+</div>
+
+<div class="version">v0.2.1_dev</div>
+
+<script>
+const COSTS = { "C245": 74000, "C345": 81000, "Нержавеющая": 190000 };
+const COST_CUT = 6000;
+
+const HISTORY_KEY = "centertext_history";
+const JOURNAL_KEY = "centertext_journal";
+
+function loadHistory() { try { return JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]"); } catch (e) { return []; } }
+function saveHistory(arr) { localStorage.setItem(HISTORY_KEY, JSON.stringify(arr)); }
+function loadJournal() { try { return JSON.parse(localStorage.getItem(JOURNAL_KEY) || "[]"); } catch (e) { return []; } }
+function saveJournal(arr) { localStorage.setItem(JOURNAL_KEY, JSON.stringify(arr)); }
+
+function now() {
+    const d = new Date();
+    const pad = n => String(n).padStart(2, "0");
+    return pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds());
+}
+
+function inputAccepted(tons, rezka) {
+    if (tons <= 0) return false;
+    const r = rezka.trim().toLowerCase();
+    return r === "нет" || r === "да";
+}
+
+function calculate() {
+    const employee = document.getElementById("employee").value.trim();
+    const marka = document.getElementById("marka").value;
+    const tons = parseInt(document.getElementById("tons").value, 10) || 0;
+    const rezka = document.getElementById("rezka").value.trim();
+
+    document.getElementById("result").textContent = "";
+    document.getElementById("error").textContent = "";
+
+    if (!inputAccepted(tons, rezka)) {
+        document.getElementById("error").textContent = "Ввод не принят";
+        addJournalError(employee, marka, tons, rezka);
+        return;
+    }
+
+    const price = COSTS[marka] || 0;
+    let result = price * tons;
+    if (rezka.toLowerCase() === "да") result += COST_CUT;
+
+    const phrase = "Заказ в производство: " + result;
+    document.getElementById("result").textContent = phrase;
+
+    const line = buildHistoryLine(employee, marka, tons, rezka, phrase);
+    addHistory(line);
+    addJournalInfo(employee, marka, tons, rezka, phrase);
+}
+
+function buildHistoryLine(employee, marka, tons, rezka, phrase) {
+    const t = now();
+    if (employee) return `${t}, ${employee}, ${marka}, ${tons}, ${rezka} — ${phrase}`;
+    return `${t}, ${marka}, ${tons}, ${rezka} — ${phrase}`;
+}
+
+function clearHistory() {
+    saveHistory([]);
+    renderHistory();
+    document.getElementById("result").textContent = "";
+    document.getElementById("error").textContent = "";
+    addJournalClear(document.getElementById("employee").value.trim());
+}
+
+function addHistory(line) {
+    const arr = loadHistory();
+    arr.push(line);
+    saveHistory(arr);
+    renderHistory();
+}
+
+function renderHistory() {
+    const el = document.getElementById("history");
+    const arr = loadHistory();
+    if (arr.length === 0) { el.innerHTML = '<div class="empty">История пуста</div>'; return; }
+    el.innerHTML = arr.map(l => `<div>${escapeHtml(l)}</div>`).join("");
+    el.scrollTop = el.scrollHeight;
+}
+
+function addJournalInfo(employee, marka, tons, rezka, phrase) {
+    const t = now();
+    const line = employee
+        ? `[INFO] ${t}, ${employee}, ${marka}, ${tons}, ${rezka} — ${phrase}`
+        : `[INFO] ${t}, ${marka}, ${tons}, ${rezka} — ${phrase}`;
+    addJournal(line);
+}
+function addJournalError(employee, marka, tons, rezka) {
+    const t = now();
+    const line = employee
+        ? `[ERROR] ${t}, ${employee}, ${marka}, ${tons}, ${rezka} — Ввод не принят`
+        : `[ERROR] ${t}, ${marka}, ${tons}, ${rezka} — Ввод не принят`;
+    addJournal(line);
+}
+function addJournalClear(employee) {
+    const t = now();
+    const line = employee
+        ? `[INFO] ${t}, ${employee} — История очищена`
+        : `[INFO] ${t} — История очищена`;
+    addJournal(line);
+}
+function addJournal(line) {
+    const arr = loadJournal();
+    arr.push(line);
+    saveJournal(arr);
+    renderJournal();
+}
+
+function renderJournal() {
+    const el = document.getElementById("journal");
+    const arr = loadJournal();
+    if (arr.length === 0) { el.innerHTML = '<div class="empty">Журнал пуст</div>'; return; }
+    el.innerHTML = arr.map(l => {
+        const cls = l.startsWith("[ERROR]") ? "journal-error" : "journal-info";
+        return `<div class="${cls}">${escapeHtml(l)}</div>`;
+    }).join("");
+    el.scrollTop = el.scrollHeight;
+}
+
+function escapeHtml(s) {
+    return s.replace(/[&<>"']/g, c => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+    }[c]));
+}
+
+function applyUrlParams() {
+    const params = new URLSearchParams(window.location.search);
+    const marka = params.get("marka");
+    const tons = params.get("tons");
+    const rezka = params.get("rezka");
+    const employee = params.get("employee");
+
+    if (marka) document.getElementById("marka").value = marka;
+    if (tons) document.getElementById("tons").value = tons;
+    if (rezka) document.getElementById("rezka").value = rezka;
+    if (employee) document.getElementById("employee").value = employee;
+}
+
+renderHistory();
+renderJournal();
+applyUrlParams();
+</script>
+</body>
+</html>
