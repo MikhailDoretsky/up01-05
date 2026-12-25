@@ -1,8 +1,19 @@
 import javax.swing.*;
 import java.awt.*;
+import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
-import java.io.File;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+import com.google.zxing.BarcodeFormat;
+import com.google.zxing.EncodeHintType;
+import com.google.zxing.common.BitMatrix;
+import com.google.zxing.qrcode.QRCodeWriter;
+import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel;
+import com.google.zxing.client.j2se.MatrixToImageWriter;
 
 public class Form
 {
@@ -18,6 +29,12 @@ public class Form
     static JList<String> historyList;
     static JLabel historyEmptyLabel;
 
+    static JLabel qrLabel;
+    static JLabel qrCaption;
+    static Timer qrTimer;
+    static int qrIndex = 0;
+    static List<String> qrChunks = new ArrayList<>();
+
     public static void main(String[] args)
     {
         frame = new JFrame("Завод металлоконструкций «Пролёт»");
@@ -26,15 +43,12 @@ public class Form
         ImageIcon icon = new ImageIcon("src/images/icon.png");
         frame.setIconImage(icon.getImage());
 
-        // Сотрудник
         JLabel employeeLabel = new JLabel("Сотрудник");
         employeeLabel.setBounds(20, 10, 130, 20);
         employeeField = new JTextField();
         employeeField.setBounds(20, 32, 130, 21);
         String user = System.getProperty("user.name");
-        if (user != null && !user.isEmpty()) {
-            employeeField.setText(user);
-        }
+        if (user != null && !user.isEmpty()) employeeField.setText(user);
         frame.add(employeeLabel);
         frame.add(employeeField);
 
@@ -51,6 +65,7 @@ public class Form
 
         JButton calcButton = new JButton("Рассчитать");
         JButton clearButton = new JButton("Очистить");
+        JButton sendButton = new JButton("Передать на телефон");
 
         JLabel textvarstali = new JLabel("Марка стали");
         JLabel textrezka = new JLabel("Нужна ли резка");
@@ -67,7 +82,8 @@ public class Form
         ComboTons.setBounds(300, 22, 130, 21);
         calcButton.setBounds(0, 55, 130, 25);
         clearButton.setBounds(150, 55, 130, 25);
-        TextResult.setBounds(0, 90, 250, 21);
+        sendButton.setBounds(0, 90, 200, 25);
+        TextResult.setBounds(0, 120, 250, 21);
 
         LeftPanel.add(textvarstali);
         LeftPanel.add(varcombo);
@@ -77,27 +93,39 @@ public class Form
         LeftPanel.add(ComboTons);
         LeftPanel.add(calcButton);
         LeftPanel.add(clearButton);
+        LeftPanel.add(sendButton);
         LeftPanel.add(TextResult);
         frame.add(LeftPanel);
 
         historyModel = new DefaultListModel<>();
         historyList = new JList<>(historyModel);
         JScrollPane historyScroll = new JScrollPane(historyList);
-        historyScroll.setBounds(20, 240, 660, 200);
+        historyScroll.setBounds(20, 240, 660, 150);
 
         historyEmptyLabel = new JLabel("История пуста");
         historyEmptyLabel.setBounds(20, 240, 660, 20);
 
         JPanel historyPanel = new JPanel(null);
-        historyPanel.setBounds(0, 0, 700, 500);
+        historyPanel.setBounds(0, 0, 700, 400);
         historyPanel.add(historyScroll);
         historyPanel.add(historyEmptyLabel);
         frame.add(historyPanel);
+
+        qrLabel = new JLabel();
+        qrLabel.setBounds(20, 400, 200, 200);
+        qrLabel.setBorder(BorderFactory.createLineBorder(Color.GRAY));
+
+        qrCaption = new JLabel("");
+        qrCaption.setBounds(20, 605, 400, 20);
+
+        frame.add(qrLabel);
+        frame.add(qrCaption);
 
         loadHistory();
 
         calcButton.addActionListener(e -> start());
         clearButton.addActionListener(e -> clearHistory());
+        sendButton.addActionListener(e -> startTransfer());
 
         frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
         frame.setSize(700, 700);
@@ -114,7 +142,7 @@ public class Form
             return;
         }
         try {
-            java.util.List<String> lines = Files.readAllLines(file.toPath(), StandardCharsets.UTF_8);
+            List<String> lines = Files.readAllLines(file.toPath(), StandardCharsets.UTF_8);
             for (String line : lines) {
                 if (!line.trim().isEmpty()) historyModel.addElement(line);
             }
@@ -135,36 +163,29 @@ public class Form
         historyModel.clear();
         historyEmptyLabel.setVisible(true);
         historyList.setVisible(false);
-
         try {
             Files.write(Paths.get(HISTORY_FILE), new byte[0],
                 StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
         } catch (Exception e) {
             System.out.println("Ошибка очистки истории: " + e.getMessage());
         }
-
         Calc.writeJournalClear(employeeField.getText());
     }
 
-    // ── кнопка «Рассчитать» ──
     static void start()
     {
         String marka = (String) varcombo.getSelectedItem();
         int tons = (Integer) ComboTons.getSelectedItem();
         String rezka = rezkaField.getText();
 
-        // 1. Прочитать поля
         Calc.readFields(marka, tons, rezka);
 
-        // 2. Проверить ввод
         if (Calc.inputAccepted(rezka))
         {
             Calc.lineTotal();
             if (Calc.needCut()) Calc.addCut();
-
             String phrase = Calc.showResult();
             TextResult.setText(phrase);
-
             String line = Calc.buildHistoryLine(
                 employeeField.getText(), marka, String.valueOf(tons), rezka.trim());
             historyModel.addElement(line);
@@ -179,6 +200,60 @@ public class Form
             JOptionPane.showMessageDialog(frame, "Ввод не принят", "Ошибка", JOptionPane.ERROR_MESSAGE);
             Calc.writeJournalError(
                 employeeField.getText(), marka, String.valueOf(tons), rezka.trim());
+        }
+    }
+
+    static void startTransfer()
+    {
+        qrChunks = buildQrData();
+        qrIndex = 0;
+        if (qrTimer != null && qrTimer.isRunning()) qrTimer.stop();
+        qrTimer = new Timer(2000, e -> showNextChunk());
+        qrTimer.start();
+        showNextChunk();
+    }
+
+    static void showNextChunk()
+    {
+        if (qrChunks.isEmpty()) return;
+        String chunk = qrChunks.get(qrIndex);
+        qrCaption.setText("QR для телефона");
+        qrLabel.setIcon(makeQrIcon(chunk));
+        qrIndex = (qrIndex + 1) % qrChunks.size();
+    }
+
+    // ── QR со ссылкой на GitHub Pages ──
+    static List<String> buildQrData()
+    {
+        List<String> chunks = new ArrayList<>();
+
+        String marka = (String) varcombo.getSelectedItem();
+        int tons = (Integer) ComboTons.getSelectedItem();
+        String rezka = rezkaField.getText().trim();
+        String employee = employeeField.getText().trim();
+
+        String url = "https://mikhaildoretsky.github.io/up01-05/"
+            + "?marka=" + java.net.URLEncoder.encode(marka, StandardCharsets.UTF_8)
+            + "&tons=" + tons
+            + "&rezka=" + java.net.URLEncoder.encode(rezka, StandardCharsets.UTF_8)
+            + "&employee=" + java.net.URLEncoder.encode(employee, StandardCharsets.UTF_8);
+
+        chunks.add(url);
+        return chunks;
+    }
+
+    static ImageIcon makeQrIcon(String text)
+    {
+        try {
+            Map<EncodeHintType, Object> hints = new HashMap<>();
+            hints.put(EncodeHintType.CHARACTER_SET, "UTF-8");
+            hints.put(EncodeHintType.ERROR_CORRECTION, ErrorCorrectionLevel.M);
+            hints.put(EncodeHintType.MARGIN, 2);
+            QRCodeWriter writer = new QRCodeWriter();
+            BitMatrix matrix = writer.encode(text, BarcodeFormat.QR_CODE, 200, 200, hints);
+            return new ImageIcon(MatrixToImageWriter.toBufferedImage(matrix));
+        } catch (Exception e) {
+            return new ImageIcon(new java.awt.image.BufferedImage(200, 200, java.awt.image.BufferedImage.TYPE_INT_RGB));
         }
     }
 }
