@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<title>Завод металлоконструкций «Пролёт»</title>
+<style>
+    * { box-sizing: border-box; }
+    body { font-family: 'Segoe UI', Arial, sans-serif; background: #f0f2f5; margin: 0; padding: 20px; color: #222; }
+    h1 { font-size: 20px; margin: 0 0 20px 0; color: #1a3a5c; }
+    .container { max-width: 900px; margin: 0 auto; }
+    .panel { background: #fff; border-radius: 8px; padding: 20px; margin-bottom: 20px; box-shadow: 0 2px 6px rgba(0,0,0,0.08); }
+    .row { display: flex; gap: 15px; flex-wrap: wrap; }
+    .field { flex: 1 1 180px; display: flex; flex-direction: column; }
+    label { font-size: 13px; color: #555; margin-bottom: 4px; }
+    input, select { padding: 8px; border: 1px solid #ccd0d5; border-radius: 4px; font-size: 14px; background: #fff; }
+    input:focus, select:focus { outline: none; border-color: #3a76b5; }
+    .buttons { margin-top: 15px; display: flex; gap: 10px; }
+    button { padding: 10px 20px; border: none; border-radius: 4px; font-size: 14px; cursor: pointer; font-weight: 500; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    .btn-calc { background: #3a76b5; color: #fff; }
+    .btn-calc:hover:not(:disabled) { background: #2c5f96; }
+    .btn-clear { background: #e0e3e8; color: #333; }
+    .btn-clear:hover:not(:disabled) { background: #cdd1d8; }
+    .btn-connect { background: #1a5c1a; color: #fff; }
+    .result { margin-top: 15px; font-weight: 600; color: #1a5c1a; min-height: 20px; }
+    .error { margin-top: 15px; font-weight: 600; color: #b02a2a; min-height: 20px; }
+    h2 { font-size: 16px; color: #1a3a5c; margin: 0 0 10px 0; }
+    .list { background: #f8f9fb; border: 1px solid #e0e3e8; border-radius: 4px; padding: 10px; font-family: Consolas, monospace; font-size: 13px; min-height: 60px; max-height: 220px; overflow-y: auto; }
+    .list div { padding: 3px 0; border-bottom: 1px solid #eef0f3; }
+    .list div:last-child { border-bottom: none; }
+    .empty { color: #888; font-style: italic; }
+    .journal-info { color: #1a5c1a; }
+    .journal-error { color: #b02a2a; }
+    #status { margin-top: 10px; font-size: 13px; color: #555; }
+    .ok { color: #1a5c1a; }
+    .warn { color: #b02a2a; }
+</style>
+</head>
+<body>
+<div class="container">
+    <h1>Завод металлоконструкций «Пролёт»</h1>
+
+    <div class="panel" id="connectPanel">
+        <h2>Подключение файлов</h2>
+        <p>Программа сохраняет историю в <b>history.txt</b> и журнал в <b>journal.txt</b>. Выберите папку, где будут лежать эти файлы (или откройте папку с уже созданными файлами).</p>
+        <button class="btn-connect" onclick="connectFolder()">Подключить папку</button>
+        <div id="status"></div>
+    </div>
+
+    <div class="panel">
+        <div class="row">
+            <div class="field">
+                <label>Сотрудник</label>
+                <input type="text" id="employee" placeholder="Имя пользователя">
+            </div>
+            <div class="field">
+                <label>Марка стали</label>
+                <select id="marka">
+                    <option value="C245">C245</option>
+                    <option value="C345">C345</option>
+                    <option value="Нержавеющая">Нержавеющая</option>
+                </select>
+            </div>
+            <div class="field">
+                <label>Количество тонн</label>
+                <select id="tons">
+                    <option value="0">0</option><option value="1">1</option><option value="2">2</option>
+                    <option value="3">3</option><option value="4">4</option><option value="5">5</option>
+                    <option value="10">10</option><option value="20">20</option>
+                    <option value="50">50</option><option value="100">100</option>
+                </select>
+            </div>
+            <div class="field">
+                <label>Нужна ли резка (да / нет)</label>
+                <input type="text" id="rezka" placeholder="да или нет">
+            </div>
+        </div>
+        <div class="buttons">
+            <button class="btn-calc" id="calcBtn" onclick="calculate()" disabled>Рассчитать</button>
+            <button class="btn-clear" id="clearBtn" onclick="clearHistory()" disabled>Очистить</button>
+        </div>
+        <div id="result" class="result"></div>
+        <div id="error" class="error"></div>
+    </div>
+
+    <div class="panel">
+        <h2>История запросов</h2>
+        <div id="history" class="list"></div>
+    </div>
+
+    <div class="panel">
+        <h2>Журнал</h2>
+        <div id="journal" class="list"></div>
+    </div>
+</div>
+
+<script>
+// ── Цены (только здесь, как в Calc.java) ──
+const COSTS = { "C245": 74000, "C345": 81000, "Нержавеющая": 190000 };
+const COST_CUT = 6000;
+
+const HISTORY_NAME = "history.txt";
+const JOURNAL_NAME = "journal.txt";
+
+let dirHandle = null;
+let historyFile = null;
+let journalFile = null;
+
+// ── IndexedDB для хранения handle папки ──
+function openDB() {
+    return new Promise((resolve, reject) => {
+        const req = indexedDB.open("centertext-fs", 1);
+        req.onupgradeneeded = () => req.result.createObjectStore("handles");
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+    });
+}
+async function saveHandle(key, handle) {
+    const db = await openDB();
+    return new Promise((resolve, reject) => {
+        const tx = db.transaction("handles", "readwrite");
+        tx.objectStore("handles").put(handle, key);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+    });
+}
+async function loadHandle(key) {
+    const db = await openDB();
+    return new Promise((resolve, reject) => {
+        const tx = db.transaction("handles", "readonly");
+        const req = tx.objectStore("handles").get(key);
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => reject(req.error);
+    });
+}
+
+// ── Работа с файлами ──
+async function getFile(dir, name) {
+    return await dir.getFileHandle(name, { create: true });
+}
+async function readFile(handle) {
+    const file = await handle.getFile();
+    return await file.text();
+}
+async function writeFile(handle, content) {
+    const w = await handle.createWritable();
+    await w.write(content);
+    await w.close();
+}
+async function appendLine(handle, line) {
+    const text = await readFile(handle);
+    const sep = navigator.platform.startsWith("Win") ? "\r\n" : "\n";
+    const newText = text + (text && !text.endsWith("\n") ? sep : "") + line + sep;
+    await writeFile(handle, newText);
+}
+
+// ── Подключение папки ──
+async function connectFolder() {
+    if (!window.showDirectoryPicker) {
+        document.getElementById("status").innerHTML =
+            '<span class="warn">Браузер не поддерживает File System Access API. Используйте Chrome или Edge.</span>';
+        return;
+    }
+    try {
+        const dir = await window.showDirectoryPicker();
+        await saveHandle("dir", dir);
+        await useDirectory(dir);
+    } catch (e) {
+        if (e.name !== "AbortError") {
+            document.getElementById("status").innerHTML = '<span class="warn">Ошибка: ' + e.message + '</span>';
+        }
+    }
+}
+
+async function useDirectory(dir) {
+    dirHandle = dir;
+    historyFile = await getFile(dir, HISTORY_NAME);
+    journalFile = await getFile(dir, JOURNAL_NAME);
+
+    document.getElementById("status").innerHTML =
+        '<span class="ok">Папка подключена. Файлы: ' + dir.name + '/history.txt, journal.txt</span>';
+    document.getElementById("calcBtn").disabled = false;
+    document.getElementById("clearBtn").disabled = false;
+
+    await renderHistory();
+    await renderJournal();
+}
+
+// ── Восстановление подключения при загрузке ──
+async function init() {
+    if (!window.showDirectoryPicker) {
+        document.getElementById("status").innerHTML =
+            '<span class="warn">Браузер не поддерживает File System Access API. Используйте Chrome или Edge.</span>';
+        return;
+    }
+    const dir = await loadHandle("dir");
+    if (!dir) return;
+    let perm = await dir.queryPermission({ mode: "readwrite" });
+    if (perm !== "granted") {
+        perm = await dir.requestPermission({ mode: "readwrite" });
+    }
+    if (perm === "granted") {
+        await useDirectory(dir);
+    }
+}
+
+// ── Время ──
+function now() {
+    const d = new Date();
+    const pad = n => String(n).padStart(2, "0");
+    return pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds());
+}
+
+// ── Проверка ввода ──
+function inputAccepted(tons, rezka) {
+    if (tons <= 0) return false;
+    const r = rezka.trim().toLowerCase();
+    return r === "нет" || r === "да";
+}
+
+// ── Расчёт ──
+async function calculate() {
+    if (!historyFile || !journalFile) return;
+
+    const employee = document.getElementById("employee").value.trim();
+    const marka = document.getElementById("marka").value;
+    const tons = parseInt(document.getElementById("tons").value, 10) || 0;
+    const rezka = document.getElementById("rezka").value.trim();
+
+    document.getElementById("result").textContent = "";
+    document.getElementById("error").textContent = "";
+
+    if (!inputAccepted(tons, rezka)) {
+        document.getElementById("error").textContent = "Ввод не принят";
+        await addJournalError(employee, marka, tons, rezka);
+        await renderJournal();
+        return;
+    }
+
+    const price = COSTS[marka] || 0;
+    let result = price * tons;
+    if (rezka.toLowerCase() === "да") result += COST_CUT;
+
+    const phrase = "Заказ в производство: " + result;
+    document.getElementById("result").textContent = phrase;
+
+    const line = buildHistoryLine(employee, marka, tons, rezka, phrase);
+    await appendLine(historyFile, line);
+    await addJournalInfo(employee, marka, tons, rezka, phrase);
+
+    await renderHistory();
+    await renderJournal();
+}
+
+// ── Строка истории ──
+function buildHistoryLine(employee, marka, tons, rezka, phrase) {
+    const t = now();
+    if (employee) {
+        return `${t}, ${employee}, ${marka}, ${tons}, ${rezka} — ${phrase}`;
+    }
+    return `${t}, ${marka}, ${tons}, ${rezka} — ${phrase}`;
+}
+
+// ── Очистка ──
+async function clearHistory() {
+    if (!historyFile) return;
+    await writeFile(historyFile, "");
+    document.getElementById("result").textContent = "";
+    document.getElementById("error").textContent = "";
+    await addJournalClear(document.getElementById("employee").value.trim());
+    await renderHistory();
+    await renderJournal();
+}
+
+// ── Журнал ──
+async function addJournalInfo(employee, marka, tons, rezka, phrase) {
+    const t = now();
+    let line;
+    if (employee) {
+        line = `[INFO] ${t}, ${employee}, ${marka}, ${tons}, ${rezka} — ${phrase}`;
+    } else {
+        line = `[INFO] ${t}, ${marka}, ${tons}, ${rezka} — ${phrase}`;
+    }
+    await appendLine(journalFile, line);
+}
+async function addJournalError(employee, marka, tons, rezka) {
+    const t = now();
+    let line;
+    if (employee) {
+        line = `[ERROR] ${t}, ${employee}, ${marka}, ${tons}, ${rezka} — Ввод не принят`;
+    } else {
+        line = `[ERROR] ${t}, ${marka}, ${tons}, ${rezka} — Ввод не принят`;
+    }
+    await appendLine(journalFile, line);
+}
+async function addJournalClear(employee) {
+    const t = now();
+    let line;
+    if (employee) {
+        line = `[INFO] ${t}, ${employee} — История очищена`;
+    } else {
+        line = `[INFO] ${t} — История очищена`;
+    }
+    await appendLine(journalFile, line);
+}
+
+// ── Отрисовка ──
+async function renderHistory() {
+    const el = document.getElementById("history");
+    if (!historyFile) {
+        el.innerHTML = '<div class="empty">Подключите папку</div>';
+        return;
+    }
+    const text = await readFile(historyFile);
+    const lines = text.split(/\r?\n/).filter(l => l.trim() !== "");
+    if (lines.length === 0) {
+        el.innerHTML = '<div class="empty">История пуста</div>';
+        return;
+    }
+    el.innerHTML = lines.map(l => `<div>${escapeHtml(l)}</div>`).join("");
+    el.scrollTop = el.scrollHeight;
+}
+
+async function renderJournal() {
+    const el = document.getElementById("journal");
+    if (!journalFile) {
+        el.innerHTML = '<div class="empty">Подключите папку</div>';
+        return;
+    }
+    const text = await readFile(journalFile);
+    const lines = text.split(/\r?\n/).filter(l => l.trim() !== "");
+    if (lines.length === 0) {
+        el.innerHTML = '<div class="empty">Журнал пуст</div>';
+        return;
+    }
+    el.innerHTML = lines.map(l => {
+        const cls = l.startsWith("[ERROR]") ? "journal-error" : "journal-info";
+        return `<div class="${cls}">${escapeHtml(l)}</div>`;
+    }).join("");
+    el.scrollTop = el.scrollHeight;
+}
+
+function escapeHtml(s) {
+    return s.replace(/[&<>"']/g, c => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+    }[c]));
+}
+
+// ── Старт ──
+init();
+</script>
+</body>
+</html>
